@@ -336,16 +336,30 @@ def histogram(answer_list, args='format=html'):
     elif args_dict.get('format') == 'html':
         image_path = os.path.join(HISTOGRAM_DIR, png_filename)
     if not os.path.exists(image_path):
-        subprocess.call([
-            'gs',
-            '-dBATCH', '-dNOPAUSE', '-dTextAlphaBits=4',
-            f"-dDEVICEWIDTHPOINTS={context['bb_width']}",
-            f"-dDEVICEHEIGHTPOINTS={context['bb_height']}",
-            '-sDEVICE=png16m',
-            f'-r{HISTOGRAM_DPI}',
-            '-sOutputFile=' + image_path,
-            file_name
-        ])
+        #   Render to a temporary file in the same directory and only move
+        #   it into place on success, so a failed or interrupted Ghostscript
+        #   run cannot leave a broken PNG that later requests reuse.
+        image_dir = os.path.dirname(image_path)
+        os.makedirs(image_dir, exist_ok=True)
+        fd, tmp_image_path = tempfile.mkstemp(
+            dir=image_dir, prefix=file_base + '-', suffix='.png.tmp')
+        os.close(fd)
+        try:
+            returncode = subprocess.call([
+                'gs',
+                '-dBATCH', '-dNOPAUSE', '-dTextAlphaBits=4',
+                f"-dDEVICEWIDTHPOINTS={context['bb_width']}",
+                f"-dDEVICEHEIGHTPOINTS={context['bb_height']}",
+                '-sDEVICE=png16m',
+                f'-r{HISTOGRAM_DPI}',
+                '-sOutputFile=' + tmp_image_path,
+                file_name
+            ])
+            if returncode == 0 and os.path.exists(tmp_image_path):
+                os.replace(tmp_image_path, image_path)
+        finally:
+            if os.path.exists(tmp_image_path):
+                os.remove(tmp_image_path)
     if args_dict.get('format') == 'tex':
         return f'\\includegraphics[width={image_width}in]{{{image_path}}}'
     if args_dict.get('format') == 'html':

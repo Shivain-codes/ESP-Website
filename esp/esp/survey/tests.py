@@ -1317,3 +1317,37 @@ class SurveyOutputEscapingTest(TestCase):
             again = survey_tags.histogram(['Yes', 'No'], 'format=html')
         self.assertNotEqual(before, after)
         self.assertEqual(before, again)
+
+    def test_histogram_failed_render_leaves_no_image(self):
+        import os
+        import tempfile
+        from django.test import override_settings
+        from esp.survey.templatetags.survey import histogram
+
+        def output_path(args):
+            return next(arg[len('-sOutputFile='):] for arg in args
+                        if arg.startswith('-sOutputFile='))
+
+        def failing_gs(args):
+            with open(output_path(args), 'wb') as image:
+                image.write(b'partial')
+            return 1
+
+        def succeeding_gs(args):
+            with open(output_path(args), 'wb') as image:
+                image.write(b'png')
+            return 0
+
+        with tempfile.TemporaryDirectory() as media_root:
+            histogram_dir = os.path.join(media_root, 'images', 'histograms')
+            with override_settings(MEDIA_ROOT=media_root + '/'):
+                with patch('esp.survey.templatetags.survey.subprocess.call', failing_gs):
+                    histogram(['Yes', 'No'], 'format=html')
+                #   The partial render is gone, so the next request retries.
+                self.assertEqual(os.listdir(histogram_dir), [])
+                with patch('esp.survey.templatetags.survey.subprocess.call', succeeding_gs):
+                    histogram(['Yes', 'No'], 'format=html')
+                images = os.listdir(histogram_dir)
+                self.assertEqual(len(images), 1)
+                with open(os.path.join(histogram_dir, images[0]), 'rb') as image:
+                    self.assertEqual(image.read(), b'png')
